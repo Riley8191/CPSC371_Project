@@ -1,19 +1,87 @@
+from collections import deque
+from enum import IntEnum
 import random
 import threading
 import time
-from collections import deque
-from enum import Enum
 import numpy as np
 
 
+class Piece(IntEnum):
+    O = 0
+    I = 1
+    S = 2
+    Z = 3
+    L = 4
+    J = 5
+    T = 6
+
+
+SHAPES = {
+    Piece.O: [
+        [(0, 0), (1, 0), (0, 1), (1, 1)],
+        [(0, 0), (1, 0), (0, 1), (1, 1)],
+        [(0, 0), (1, 0), (0, 1), (1, 1)],
+        [(0, 0), (1, 0), (0, 1), (1, 1)],
+    ],
+    Piece.I: [
+        [(0, 1), (1, 1), (2, 1), (3, 1)],
+        [(2, 0), (2, 1), (2, 2), (2, 3)],
+        [(0, 2), (1, 2), (2, 2), (3, 2)],
+        [(1, 0), (1, 1), (1, 2), (1, 3)],
+    ],
+    Piece.S: [
+        [(1, 0), (2, 0), (0, 1), (1, 1)],
+        [(1, 0), (1, 1), (2, 1), (2, 2)],
+        [(1, 1), (2, 1), (0, 2), (1, 2)],
+        [(0, 0), (0, 1), (1, 1), (1, 2)],
+    ],
+    Piece.Z: [
+        [(0, 0), (1, 0), (1, 1), (2, 1)],
+        [(2, 0), (1, 1), (2, 1), (1, 2)],
+        [(0, 1), (1, 1), (1, 2), (2, 2)],
+        [(1, 0), (0, 1), (1, 1), (0, 2)],
+    ],
+    Piece.L: [
+        [(2, 0), (0, 1), (1, 1), (2, 1)],
+        [(1, 0), (1, 1), (1, 2), (2, 2)],
+        [(0, 1), (1, 1), (2, 1), (0, 2)],
+        [(0, 0), (1, 0), (1, 1), (1, 2)],
+    ],
+    Piece.J: [
+        [(0, 0), (0, 1), (1, 1), (2, 1)],
+        [(1, 0), (2, 0), (1, 1), (1, 2)],
+        [(0, 1), (1, 1), (2, 1), (2, 2)],
+        [(1, 0), (1, 1), (0, 2), (1, 2)],
+    ],
+    Piece.T: [
+        [(1, 0), (0, 1), (1, 1), (2, 1)],
+        [(1, 0), (1, 1), (2, 1), (1, 2)],
+        [(0, 1), (1, 1), (2, 1), (1, 2)],
+        [(1, 0), (0, 1), (1, 1), (1, 2)],
+    ],
+}
+
+SRS_JLSTZ_KICKS = {
+    (0, 1): [(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
+    (1, 2): [(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)],
+    (2, 3): [(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
+    (3, 0): [(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)],
+    (0, 3): [(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
+    (3, 2): [(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)],
+    (2, 1): [(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
+    (1, 0): [(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)],
+}
+
+I_KICKS = [(0, 0), (-1, 0), (1, 0), (-2, 0), (2, 0), (0, -1), (0, 1)]
+LINE_CLEAR_POINTS = [0, 40, 100, 300, 1200]
 ATTACK_TABLE = {
-    (1, False, False): 0,   # Single
-    (2, False, False): 1,   # Double
-    (3, False, False): 2,   # Triple
-    (4, False, False): 4,   # Tetris
-    (1, True, False): 2,    # T-Spin Single
-    (2, True, False): 4,    # T-Spin Double
-    (3, True, False): 6,    # T-Spin Triple
+    (1, False): 0,  # Single
+    (2, False): 1,  # Double
+    (3, False): 2,  # Triple
+    (4, False): 4,  # Tetris
+    (1, True): 2,   # T-Spin Single
+    (2, True): 4,   # T-Spin Double
+    (3, True): 6,   # T-Spin Triple
 }
 
 
@@ -23,94 +91,41 @@ def compute_attack(lines_cleared, is_t_spin=False, is_perfect_clear=False):
     if is_perfect_clear:
         return 10
     if is_t_spin:
-        return ATTACK_TABLE.get((lines_cleared, True, False), lines_cleared * 2)
-    return ATTACK_TABLE.get((lines_cleared, False, False), max(0, lines_cleared - 1))
+        return ATTACK_TABLE.get((lines_cleared, True), lines_cleared * 2)
+    return ATTACK_TABLE.get((lines_cleared, False), max(0, lines_cleared - 1))
 
 
 def make_shared_bag_provider(seed=None):
-    """Returns a thread-safe callable that yields identical 7-bag pieces."""
     rng = random.Random(seed)
     lock = threading.Lock()
-    pool = []
+    history = []
 
-    def next_bag():
-        with lock:
-            while len(pool) < 14:
-                bag = list(range(len(Tetris.Pieces)))
-                rng.shuffle(bag)
-                pool.extend(bag)
-            out = pool[:14]
-            del pool[:14]
-            return out
+    def _ensure_history(target_len):
+        while len(history) < target_len:
+            bag1, bag2 = list(Piece), list(Piece)
+            rng.shuffle(bag1)
+            rng.shuffle(bag2)
+            history.extend(bag1)
+            history.extend(bag2)
 
-    return next_bag
+    def create_player_provider():
+        cursor = 0
+
+        def next_bag():
+            nonlocal cursor
+            with lock:
+                _ensure_history(cursor + 14)
+                chunk = history[cursor : cursor + 14]
+                cursor += 14
+                return chunk
+
+        return next_bag
+
+    return create_player_provider
 
 
 class Tetris:
-    class Pieces(Enum):
-        O = 0
-        I = 1
-        S = 2
-        Z = 3
-        L = 4
-        J = 5
-        T = 6
-
-    SHAPES = {
-        0: [  # O
-            [(0, 0), (1, 0), (0, 1), (1, 1)],
-            [(0, 0), (1, 0), (0, 1), (1, 1)],
-            [(0, 0), (1, 0), (0, 1), (1, 1)],
-            [(0, 0), (1, 0), (0, 1), (1, 1)],
-        ],
-        1: [  # I
-            [(0, 1), (1, 1), (2, 1), (3, 1)],
-            [(2, 0), (2, 1), (2, 2), (2, 3)],
-            [(0, 2), (1, 2), (2, 2), (3, 2)],
-            [(1, 0), (1, 1), (1, 2), (1, 3)],
-        ],
-        2: [  # S
-            [(1, 0), (2, 0), (0, 1), (1, 1)],
-            [(1, 0), (1, 1), (2, 1), (2, 2)],
-            [(1, 1), (2, 1), (0, 2), (1, 2)],
-            [(0, 0), (0, 1), (1, 1), (1, 2)],
-        ],
-        3: [  # Z
-            [(0, 0), (1, 0), (1, 1), (2, 1)],
-            [(2, 0), (1, 1), (2, 1), (1, 2)],
-            [(0, 1), (1, 1), (1, 2), (2, 2)],
-            [(1, 0), (0, 1), (1, 1), (0, 2)],
-        ],
-        4: [  # L
-            [(2, 0), (0, 1), (1, 1), (2, 1)],
-            [(1, 0), (1, 1), (1, 2), (2, 2)],
-            [(0, 1), (1, 1), (2, 1), (0, 2)],
-            [(0, 0), (1, 0), (1, 1), (1, 2)],
-        ],
-        5: [  # J
-            [(0, 0), (0, 1), (1, 1), (2, 1)],
-            [(1, 0), (2, 0), (1, 1), (1, 2)],
-            [(0, 1), (1, 1), (2, 1), (2, 2)],
-            [(1, 0), (1, 1), (0, 2), (1, 2)],
-        ],
-        6: [  # T
-            [(1, 0), (0, 1), (1, 1), (2, 1)],
-            [(1, 0), (1, 1), (2, 1), (1, 2)],
-            [(0, 1), (1, 1), (2, 1), (1, 2)],
-            [(1, 0), (0, 1), (1, 1), (1, 2)],
-        ],
-    }
-
-    SRS_JLSTZ_KICKS = {
-        (0, 1): [(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
-        (1, 2): [(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)],
-        (2, 3): [(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
-        (3, 0): [(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)],
-        (0, 3): [(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
-        (3, 2): [(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)],
-        (2, 1): [(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
-        (1, 0): [(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)],
-    }
+    Pieces = Piece 
 
     def __init__(
         self,
@@ -139,17 +154,34 @@ class Tetris:
         self._lock = threading.RLock()
         self._running = False
         self._clock_thread = None
-
+        self.queue = deque()
         self.reset()
 
     def _draw_bag_chunk(self):
         if self.bag_provider is not None:
             return list(self.bag_provider())
-        bag = list(range(len(self.Pieces)))
-        next_bag = list(range(len(self.Pieces)))
-        random.shuffle(bag)
-        random.shuffle(next_bag)
-        return bag + next_bag
+        bag1, bag2 = list(Piece), list(Piece)
+        random.shuffle(bag1)
+        random.shuffle(bag2)
+        return bag1 + bag2
+
+    def _default_pivot(self, piece):
+        x_offset = 1 if piece == Piece.O else 2
+        y_pos = -1 if piece == Piece.I else 0
+        return {"x": self.width // 2 - x_offset, "y": y_pos}
+
+    def _activate_piece(self, piece, *, reset_hold=False):
+        self.current_piece = Piece(piece)
+        self.current_rotation = 0
+        self.fall_counter = 0
+        self.lock_timer = 0
+        self.lock_resets = 0
+        self.last_was_rotation = False
+        if reset_hold:
+            self.can_hold = True
+        self.current_pivot = self._default_pivot(self.current_piece)
+        if self._check_collision(self.current_pivot, self.current_rotation):
+            self.gameover = True
 
     def reset(self):
         with self._lock:
@@ -170,8 +202,8 @@ class Tetris:
             self.can_hold = True
             self.action_buffer.clear()
 
-            self.queue = self._draw_bag_chunk()
-            self._spawn_piece()
+            self.queue = deque(self._draw_bag_chunk())
+            self._spawn_next_piece()
             return self.get_state_properties(self.board)
 
     def push_action(self, action):
@@ -190,7 +222,6 @@ class Tetris:
             self.tick_hz = tick_hz
         if self._running:
             return
-
         self._running = True
         self._clock_thread = threading.Thread(target=self._clock_loop, daemon=True)
         self._clock_thread.start()
@@ -204,7 +235,6 @@ class Tetris:
     def _clock_loop(self):
         interval = 1.0 / self.tick_hz if self.tick_hz else 0.0
         next_tick = time.perf_counter()
-
         while self._running:
             self.tick()
             if interval > 0:
@@ -235,44 +265,41 @@ class Tetris:
             self._garbage_age += 1
 
         lines = 0
-        piece_locked_this_step = False
+        locked = False
 
         match action:
-            case 0:  # left
+            case 0:
                 self.move(-1)
-            case 1:  # right
+            case 1:
                 self.move(1)
-            case 2:  # rotate right
+            case 2:
                 self.rotate(1)
-            case 3:  # rotate left
+            case 3:
                 self.rotate(-1)
-            case 4:  # soft drop
-                lines, _, locked = self.drop(return_locked=True)
-                piece_locked_this_step = locked
+            case 4:
+                lines, locked = self.drop()
                 self.fall_counter = 0
-            case 5:  # hard drop
-                lines, _, locked = self.hard_drop(return_locked=True)
-                piece_locked_this_step = locked
-            case 6:  # hold
+            case 5:
+                lines, locked = self.hard_drop()
+            case 6:
                 self.hold()
 
-        if action != 5 and not self.gameover and not piece_locked_this_step:
+        if action != 5 and not self.gameover and not locked:
             if self._is_grounded():
                 self.lock_timer += 1
                 if self.lock_timer >= self.lock_delay:
                     lines += self._lock_piece()
-                    piece_locked_this_step = True
+                    locked = True
             else:
                 self.fall_counter += 1
                 if self.fall_counter >= self.gravity_speed:
                     self.fall_counter = 0
-                    dropped_lines, _, locked = self.drop(return_locked=True)
+                    dropped_lines, step_locked = self.drop()
                     lines += dropped_lines
-                    piece_locked_this_step = locked
-
+                    locked = step_locked
 
         if (
-            piece_locked_this_step
+            locked
             and not self.gameover
             and lines == 0
             and self.pending_garbage > 0
@@ -283,37 +310,32 @@ class Tetris:
             self._garbage_age = 0
             self._apply_garbage_unlocked(to_apply)
 
-        reward = 1.0 + (lines ** 2) * self.width
-        if self.gameover:
-            reward -= 5.0
-
+        reward = 1.0 + (lines ** 2) * self.width - (5.0 if self.gameover else 0.0)
         return self.get_state_properties(self.board), reward, self.gameover
 
     def queue_garbage(self, lines):
-        """Add incoming garbage lines to this player's pending queue."""
         if lines <= 0:
             return
         with self._lock:
-            if self.gameover:
-                return
-            self.pending_garbage += int(lines)
+            if not self.gameover:
+                self.pending_garbage += int(lines)
 
     def cancel_or_send_garbage(self, attack_lines, opponent=None):
-        """Cancel own pending garbage first; send leftover attack to opponent."""
         if attack_lines <= 0:
             return 0
         with self._lock:
-            canceled = min(int(attack_lines), self.pending_garbage)
+            attack = int(attack_lines)
+            canceled = min(attack, self.pending_garbage)
             self.pending_garbage -= canceled
             if self.pending_garbage == 0:
                 self._garbage_age = 0
-            leftover = int(attack_lines) - canceled
+            leftover = attack - canceled
+
         if leftover > 0 and opponent is not None:
             opponent.queue_garbage(leftover)
         return leftover
 
     def add_garbage(self, lines, hole_x=None):
-        """Immediately push `lines` rows of garbage up from the bottom."""
         if lines <= 0:
             return
         with self._lock:
@@ -349,7 +371,7 @@ class Tetris:
                 self.gameover = True
 
     def _is_t_spin(self):
-        if self.current_piece != self.Pieces.T.value or not self.last_was_rotation:
+        if self.current_piece != Piece.T or not self.last_was_rotation:
             return False
 
         cx = self.current_pivot["x"] + 1
@@ -360,36 +382,19 @@ class Tetris:
             (cx - 1, cy + 1),
             (cx + 1, cy + 1),
         ]
-
-        occupied = 0
-        for x, y in corners:
-            if x < 0 or x >= self.width or y < 0 or y >= self.height:
-                occupied += 1
-            elif self.board[x, y]:
-                occupied += 1
-
+        occupied = sum(
+            1
+            for x, y in corners
+            if x < 0 or x >= self.width or y < 0 or y >= self.height or self.board[x, y]
+        )
         return occupied >= 3
 
-    def _spawn_piece(self):
-        self.current_piece = self.queue.pop(0)
-        self.current_rotation = 0
-        self.fall_counter = 0
-        self.lock_timer = 0
-        self.lock_resets = 0
-        self.last_was_rotation = False
-        self.can_hold = True
-
+    def _spawn_next_piece(self):
+        piece = self.queue.popleft()
         if len(self.queue) <= 7:
             self.queue.extend(self._draw_bag_chunk())
-
-        self.next_pieces = self.queue[:5]
-        self.current_pivot = {
-            "x": self.width // 2 - (2 if self.current_piece != self.Pieces.O.value else 1),
-            "y": 0 if self.current_piece != self.Pieces.I.value else -1,
-        }
-
-        if self._check_collision(self.current_pivot, self.current_rotation):
-            self.gameover = True
+        self.next_pieces = list(self.queue)[:5]
+        self._activate_piece(piece, reset_hold=True)
 
     def _is_grounded(self):
         below = {"x": self.current_pivot["x"], "y": self.current_pivot["y"] + 1}
@@ -405,19 +410,13 @@ class Tetris:
             self.lock_resets += 1
 
     def _get_piece_coords(self, pivot=None, rotation=None):
-        if pivot is None:
-            pivot = self.current_pivot
-        if rotation is None:
-            rotation = self.current_rotation
-
-        shape = self.SHAPES[self.current_piece][rotation]
-        return [(pivot["x"] + dx, pivot["y"] + dy) for dx, dy in shape]
+        pivot = self.current_pivot if pivot is None else pivot
+        rotation = self.current_rotation if rotation is None else rotation
+        return [(pivot["x"] + dx, pivot["y"] + dy) for dx, dy in SHAPES[self.current_piece][rotation]]
 
     def _check_collision(self, pivot, rotation):
         for x, y in self._get_piece_coords(pivot, rotation):
-            if x < 0 or x >= self.width or y < 0 or y >= self.height:
-                return True
-            if self.board[x, y]:
+            if x < 0 or x >= self.width or y < 0 or y >= self.height or self.board[x, y]:
                 return True
         return False
 
@@ -434,92 +433,67 @@ class Tetris:
     def rotate(self, direction=1):
         if self.gameover:
             return False
-        if self.current_piece == self.Pieces.O.value:
+        if self.current_piece == Piece.O:
             self._on_manipulation(was_rotation=True)
             return True
 
-        old_rotation = self.current_rotation
-        new_rotation = (old_rotation + direction) % 4
+        old_rot = self.current_rotation
+        new_rot = (old_rot + direction) % 4
+        kicks = I_KICKS if self.current_piece == Piece.I else SRS_JLSTZ_KICKS.get((old_rot, new_rot), [(0, 0)])
 
-        if self.current_piece == self.Pieces.I.value:
-            kick_offsets = [(0, 0), (-1, 0), (1, 0), (-2, 0), (2, 0), (0, -1), (0, 1)]
-        else:
-            kick_offsets = self.SRS_JLSTZ_KICKS.get(
-                (old_rotation, new_rotation), [(0, 0)]
-            )
-
-        for kx, ky in kick_offsets:
-            new_pivot = {
-                "x": self.current_pivot["x"] + kx,
-                "y": self.current_pivot["y"] + ky,
-            }
-            if not self._check_collision(new_pivot, new_rotation):
-                self.current_pivot = new_pivot
-                self.current_rotation = new_rotation
+        for kx, ky in kicks:
+            candidate = {"x": self.current_pivot["x"] + kx, "y": self.current_pivot["y"] + ky}
+            if not self._check_collision(candidate, new_rot):
+                self.current_pivot = candidate
+                self.current_rotation = new_rot
                 self._on_manipulation(was_rotation=True)
                 return True
         return False
 
-    def drop(self, return_locked=False):
+    def drop(self):
         if self.gameover:
-            return (0, True, False) if return_locked else (0, True)
+            return 0, False
 
         new_pivot = {"x": self.current_pivot["x"], "y": self.current_pivot["y"] + 1}
         if not self._check_collision(new_pivot, self.current_rotation):
             self.current_pivot = new_pivot
             self.last_was_rotation = False
             self.lock_timer = 0
-            return (0, False, False) if return_locked else (0, False)
+            return 0, False
 
-        self.lock_timer += 1
         if self.lock_timer >= self.lock_delay:
-            lines_cleared = self._lock_piece()
-            return (lines_cleared, self.gameover, True) if return_locked else (lines_cleared, self.gameover)
+            return self._lock_piece(), True
+        return 0, False
 
-        return (0, False, False) if return_locked else (0, False)
-
-    def hard_drop(self, return_locked=False):
+    def hard_drop(self):
         if self.gameover:
-            return (0, True, False) if return_locked else (0, True)
+            return 0, False
 
+        x = self.current_pivot["x"]
+        y = self.current_pivot["y"]
         moved = False
-        while not self._check_collision(
-            {"x": self.current_pivot["x"], "y": self.current_pivot["y"] + 1},
-            self.current_rotation,
-        ):
-            self.current_pivot["y"] += 1
+        while not self._check_collision({"x": x, "y": y + 1}, self.current_rotation):
+            y += 1
             moved = True
 
+        self.current_pivot = {"x": x, "y": y}
         if moved:
             self.last_was_rotation = False
-
-        lines_cleared = self._lock_piece()
-        return (lines_cleared, self.gameover, True) if return_locked else (lines_cleared, self.gameover)
+        return self._lock_piece(), True
 
     def hold(self):
         if self.gameover or not self.can_hold:
             return False
 
         self.can_hold = False
-        self.last_was_rotation = False
-
         if self.held_piece is None:
             self.held_piece = self.current_piece
-            self._spawn_piece()
+            self._spawn_next_piece()
             self.can_hold = False
         else:
-            self.current_piece, self.held_piece = self.held_piece, self.current_piece
-            self.current_rotation = 0
-            self.fall_counter = 0
-            self.lock_timer = 0
-            self.lock_resets = 0
-            self.current_pivot = {
-                "x": self.width // 2 - (2 if self.current_piece != self.Pieces.O.value else 1),
-                "y": 0 if self.current_piece != self.Pieces.I.value else -1,
-            }
-            if self._check_collision(self.current_pivot, self.current_rotation):
-                self.gameover = True
-
+            incoming = self.held_piece
+            self.held_piece = self.current_piece
+            self._activate_piece(incoming, reset_hold=False)
         return True
 
     def _lock_piece(self):
@@ -531,23 +505,27 @@ class Tetris:
         perfect_clear = lines > 0 and bool(np.all(~self.board))
 
         self.cleared_lines += lines
-        self.score += [0, 40, 100, 300, 1200][lines]
+        self.score += LINE_CLEAR_POINTS[lines]
 
         if lines > 0:
-            if perfect_clear:
-                self.last_move_label = f"PERFECT CLEAR ({lines})"
-            elif t_spin:
-                names = {1: "T-SPIN SINGLE", 2: "T-SPIN DOUBLE", 3: "T-SPIN TRIPLE"}
-                self.last_move_label = names.get(lines, f"T-SPIN ({lines})")
-            else:
-                names = {1: "SINGLE", 2: "DOUBLE", 3: "TRIPLE", 4: "TETRIS"}
-                self.last_move_label = names.get(lines, f"{lines} LINES")
-
+            self.last_move_label = self._format_clear_label(lines, t_spin, perfect_clear)
             if self.on_lines_cleared is not None:
                 self.on_lines_cleared(lines, t_spin, perfect_clear)
 
-        self._spawn_piece()
+        self._spawn_next_piece()
         return lines
+
+    @staticmethod
+    def _format_clear_label(lines, t_spin, perfect_clear):
+        if perfect_clear:
+            return f"PERFECT CLEAR ({lines})"
+        if t_spin:
+            return {1: "T-SPIN SINGLE", 2: "T-SPIN DOUBLE", 3: "T-SPIN TRIPLE"}.get(
+                lines, f"T-SPIN ({lines})"
+            )
+        return {1: "SINGLE", 2: "DOUBLE", 3: "TRIPLE", 4: "TETRIS"}.get(
+            lines, f"{lines} LINES"
+        )
 
     def _clear_lines(self):
         full_rows = [y for y in range(self.height) if np.all(self.board[:, y])]
@@ -579,21 +557,18 @@ class Tetris:
             }
 
     def get_state_properties(self, board=None):
-        if board is None:
-            board = self.board
-        heights = np.zeros(self.width, dtype=int)
-        holes = 0
+        board = self.board if board is None else board
 
-        for x in range(self.width):
-            col = board[x, :]
-            filled_indices = np.where(col)[0]
-            if len(filled_indices) > 0:
-                top_y = filled_indices[0]
-                heights[x] = self.height - top_y
-                holes += np.sum(~col[top_y:])
+        has_block = np.any(board, axis=1)
+        first_filled_y = np.argmax(board, axis=1)
 
+        heights = np.where(has_block, self.height - first_filled_y, 0)
         aggregate_height = int(np.sum(heights))
         bumpiness = int(np.sum(np.abs(np.diff(heights))))
+
+        y_indices = np.arange(self.height)[None, :]
+        below_top = y_indices > first_filled_y[:, None]
+        holes = int(np.sum(np.where(has_block[:, None] & below_top & (~board), 1, 0)))
 
         return np.array(
             [self.cleared_lines, holes, bumpiness, aggregate_height], dtype=np.float32
