@@ -10,10 +10,10 @@ def play_pvp_match(
     weights_a: np.ndarray,
     weights_b: np.ndarray,
     seed: int = 0,
-    gravity_speed: int = 20,
-    lock_delay: int = 20,
+    gravity_speed: int = 1000,
+    lock_delay: int = 1,
     garbage_delay_ticks: int = 20,
-    max_ticks: int = 3000,
+    max_ticks: int = 10000,
 ):
     bag_factory = make_shared_bag_provider(seed=seed)
     prov_a = bag_factory()

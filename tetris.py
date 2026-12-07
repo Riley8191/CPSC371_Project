@@ -125,7 +125,7 @@ def make_shared_bag_provider(seed=None):
 
 
 class Tetris:
-    Pieces = Piece 
+    Pieces = Piece
 
     def __init__(
         self,

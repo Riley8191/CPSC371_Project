@@ -169,13 +169,15 @@ def execute_placement(game: Tetris, rot: int, target_x: int):
 
 def evaluate_weights(weights: np.ndarray, episodes=2, max_pieces=500):
     total_attack = 0.0
-    total_ticks = 0
+    total_score = 0.0
+    total_lines = 0.0
     total_pieces = 0
 
     for _ in range(episodes):
-        game = Tetris(gravity_speed=1000, lock_delay=1000)
+        game = Tetris(gravity_speed=1000, lock_delay=1)
         pieces = 0
         ep_attack = 0.0
+        ep_score = 0.0
 
         while not game.gameover and pieces < max_pieces:
             placements = simulate_placements(game)
@@ -185,18 +187,24 @@ def evaluate_weights(weights: np.ndarray, episodes=2, max_pieces=500):
                 continue
 
             best_idx = int(np.argmax([float(np.dot(weights, p[2])) for p in placements]))
-            rot, target_x, _, atk, _ = placements[best_idx]
+            rot, target_x, _, atk, pts = placements[best_idx]
             ep_attack += atk
+            ep_score += pts
             execute_placement(game, rot, target_x)
             pieces += 1
 
         total_attack += ep_attack
-        total_ticks += max(game.tick_count, 1)
+        total_score += ep_score
+        total_lines += game.cleared_lines
         total_pieces += pieces
 
-    attacks_per_tick = total_attack / max(total_ticks, 1)
     avg_attack = total_attack / episodes
-    return attacks_per_tick, avg_attack, total_ticks, total_pieces
+    avg_score = total_score / episodes
+    avg_lines = total_lines / episodes
+    avg_pieces = total_pieces / episodes
+
+    objective = avg_attack * 25.0 + avg_score * 0.02 + avg_pieces * 0.1
+    return objective, avg_score, avg_attack, avg_lines, total_pieces
 
 
 def format_duration(seconds: float) -> str:
@@ -221,35 +229,41 @@ def train_genetic(
     n_elite = max(2, int(pop_size * elite_frac))
 
     best_weights = population[0].copy()
-    best_apt = -1.0
-    best_avg_atk = 0.0
+    best_objective = -1e18
+    best_stats = (0.0, 0.0, 0.0)
 
     train_start = time.perf_counter()
     gen_times = []
 
     for gen in range(1, generations + 1):
         gen_start = time.perf_counter()
-        apt_scores = np.zeros(pop_size, dtype=np.float64)
-        attacks_arr = np.zeros(pop_size, dtype=np.float64)
+        objectives = np.zeros(pop_size, dtype=np.float32)
+        scores_arr = np.zeros(pop_size, dtype=np.float32)
+        attacks_arr = np.zeros(pop_size, dtype=np.float32)
+        lines_arr = np.zeros(pop_size, dtype=np.float32)
         gen_pieces = 0
 
         for i in range(pop_size):
-            apt, avg_atk, _, pcs = evaluate_weights(
+            obj, avg_sc, avg_atk, avg_ln, pcs = evaluate_weights(
                 population[i], episodes=episodes_per_eval, max_pieces=max_pieces
             )
-            apt_scores[i] = apt
+            objectives[i] = obj
+            scores_arr[i] = avg_sc
             attacks_arr[i] = avg_atk
+            lines_arr[i] = avg_ln
             gen_pieces += pcs
 
-        ranked_idx = np.argsort(apt_scores)[::-1]
+        ranked_idx = np.argsort(objectives)[::-1]
         population = population[ranked_idx]
-        apt_scores = apt_scores[ranked_idx]
+        objectives = objectives[ranked_idx]
+        scores_arr = scores_arr[ranked_idx]
         attacks_arr = attacks_arr[ranked_idx]
+        lines_arr = lines_arr[ranked_idx]
 
-        if float(apt_scores[0]) > best_apt:
-            best_apt = float(apt_scores[0])
-            best_avg_atk = float(attacks_arr[0])
+        if float(objectives[0]) > best_objective:
+            best_objective = float(objectives[0])
             best_weights = population[0].copy()
+            best_stats = (float(scores_arr[0]), float(attacks_arr[0]), float(lines_arr[0]))
 
         gen_elapsed = time.perf_counter() - gen_start
         gen_times.append(gen_elapsed)
@@ -260,8 +274,10 @@ def train_genetic(
 
         print(
             f"Gen {gen:02d}/{generations:02d} | "
-            f"Atk/Tick: {apt_scores[0]:.5f} | "
-            f"Avg Atk: {attacks_arr[0]:5.1f} | "
+            f"Obj: {objectives[0]:7.1f} | "
+            f"Score: {scores_arr[0]:7.0f} | "
+            f"Atk: {attacks_arr[0]:5.1f} | "
+            f"Lines: {lines_arr[0]:5.1f} | "
             f"Time: {gen_elapsed:5.2f}s | "
             f"{sps:5.0f} pcs/s | "
             f"ETA: {format_duration(eta)}"
@@ -279,15 +295,18 @@ def train_genetic(
     total_time = time.perf_counter() - train_start
     print(
         f"\nDone in {format_duration(total_time)} | "
-        f"Best Atk/Tick: {best_apt:.5f} | Best Avg Atk: {best_avg_atk:.1f}"
+        f"Best Obj: {best_objective:.1f} | "
+        f"Score: {best_stats[0]:.0f} | Atk: {best_stats[1]:.1f} | Lines: {best_stats[2]:.1f}"
     )
 
     with open("bot_weights.json", "w") as f:
         json.dump(
             {
                 "weights": best_weights.tolist(),
-                "best_attacks_per_tick": best_apt,
-                "avg_attack": best_avg_atk,
+                "best_objective": best_objective,
+                "avg_score": best_stats[0],
+                "avg_attack": best_stats[1],
+                "avg_lines": best_stats[2],
                 "total_train_seconds": total_time,
             },
             f,

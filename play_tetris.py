@@ -79,11 +79,11 @@ def step_bot_controller(bot_game: Tetris, weights: np.ndarray, state: dict, fram
         if bot_game.current_rotation != target_rot:
             bot_game.action_buffer.append(2) 
         elif bot_game.current_pivot["x"] < target_x:
-            bot_game.action_buffer.append(1)
+            bot_game.action_buffer.append(1) 
         elif bot_game.current_pivot["x"] > target_x:
             bot_game.action_buffer.append(0)
         else:
-            bot_game.action_buffer.append(5)
+            bot_game.action_buffer.append(5) 
             state["target"] = None
 
 
@@ -156,6 +156,7 @@ def draw_player_board(
         font.render(player_label, True, WIN_COLOR if is_winner else TEXT_COLOR),
         (pad_x, 10),
     )
+    surface.blit(small_font.render(f"Score: {snap['score']}", True, TEXT_COLOR), (pad_x, 35))
     surface.blit(small_font.render(f"Lines: {snap['cleared_lines']}", True, TEXT_COLOR), (pad_x, 54))
 
     pending_color = GARBAGE_QUEUE_COLOR if snap["pending_garbage"] > 0 else MUTED_COLOR
