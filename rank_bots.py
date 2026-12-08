@@ -1,7 +1,7 @@
 import json
 import os
 import numpy as np
-from train_pvp_bot import play_pvp_match
+from train_bot_pvp import play_pvp_match
 
 
 def evaluate_pool_elo(
