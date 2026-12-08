@@ -29,6 +29,8 @@ PIECE_COLORS = [
 
 DEFAULT_WEIGHTS = np.array([2.0, 0.5, -1.2, -0.25, -0.45, 0.3], dtype=np.float32)
 BOT_FRAME_INTERVAL = 3
+BOT_1_RANK = 0
+BOT_2_RANK = 1
 
 
 def load_bot_pair(weights_path="bot_weights.json", pool_path="pvp_bot_pool.json"):
@@ -49,9 +51,9 @@ def load_bot_pair(weights_path="bot_weights.json", pool_path="pvp_bot_pool.json"
         with open(pool_path, "r", encoding="utf-8") as f:
             pool = json.load(f)
         if isinstance(pool, list) and len(pool) >= 2:
-            bot1_name = pool[0].get("name", "BOT 1")
+            bot1_name = pool[BOT_1_RANK].get("name", "BOT 1")
             bot1_w = np.asarray(pool[0]["weights"], dtype=np.float32)
-            bot2_name = pool[1].get("name", "BOT 2")
+            bot2_name = pool[BOT_2_RANK].get("name", "BOT 2")
             bot2_w = np.asarray(pool[1]["weights"], dtype=np.float32)
         elif isinstance(pool, list) and len(pool) == 1:
             bot1_name = pool[0].get("name", "BOT 1")
