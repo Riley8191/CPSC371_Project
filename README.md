@@ -38,7 +38,7 @@ pip install numpy pygame
   ```bash
   python train_bot_pvp.py
   ```
-* **Rank / Re-rank Bots via Elo:**
+* **Rank / Re-rank Bots in pvp_bot_pool.json via Elo:**
   ```bash
   python rank_bots.py
   ```
