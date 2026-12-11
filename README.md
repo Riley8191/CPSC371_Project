@@ -3,7 +3,7 @@
 A Python project for evolving, ranking, and visually testing competitive 1v1 player-versus-player (PvP) Tetris agents using genetic algorithms, vectorized board heuristics, and Elo round-robin evaluation.
 
 ## Repository Structure
-
+* **`ProjectWriteUp.pdf`** — The paper for this project explaining the theory behind the implementation and analysis of the outcomes of this project.
 * **`tetris.py`** — Core 1v1 Tetris simulation engine supporting guideline 7-bag piece generation (including shared bag providers for fair 1v1 matches), Super Rotation System (SRS) wall kicks (`JLSTZ` and `I` kick tables), hold mechanics, T-spin and Perfect Clear detection, attack computation, garbage queueing/delay ticks, and garbage cancellation.
 * **`train_bot_state.py`** — Placement simulation, vectorized NumPy board feature extraction, and genetic algorithm training focused on solo board evaluation and attack-per-tick optimization.
 * **`train_bot_pvp.py`** — Headless 1v1 PvP genetic trainer with diverse population initialization, tactical archetypes, mutation/random immigrants to avoid weight stagnation, and bot pool management.
